@@ -4,6 +4,7 @@ import { MaterialModule } from '../../modules/material-module';
 import { Department } from '../../interfaces/department';
 import { DepartmentsService } from '../../services/departments';
 import { Router } from '@angular/router';
+import { Observable } from 'rxjs';
 
 @Component({
   selector: 'app-departments',
@@ -15,7 +16,7 @@ import { Router } from '@angular/router';
   styleUrl: './departments.scss',
 })
 export class Departments implements OnInit {
-  departments!: Department[];
+  $departments!: Observable<Department[]>; // <-- New Observable variable (using $ prefix)
 
   constructor(
     private departmentsService: DepartmentsService,
@@ -23,9 +24,7 @@ export class Departments implements OnInit {
   ) {}
 
   ngOnInit(): void {
-    this.departmentsService.getDepartments().subscribe(departments => {
-      this.departments = departments;
-    });
+    this.$departments = this.departmentsService.getDepartments();
   }
 
   // <-- New
