@@ -1,6 +1,6 @@
 export interface Employee {
-    id: string;
-    departmentId: string | undefined;
+    id?: string;
+    departmentId?: string | undefined;
     name: string;
     payRate: number;
     // New properties for hours tracking
