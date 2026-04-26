@@ -1,3 +1,4 @@
+// Don't forget these imports at the top!
 import {Component, inject, OnInit, WritableSignal, signal} from '@angular/core';
 import {Department} from '../../interfaces/department';
 import {DepartmentsService} from '../../services/departments';
@@ -7,7 +8,7 @@ import {Employee} from '../../interfaces/employee';
 import {AsyncPipe, JsonPipe, TitleCasePipe} from '@angular/common';
 import { FormControl, ValidatorFn, AbstractControl } from '@angular/forms';
 import {EmployeeService} from '../../services/employee';
-import {Observable, map} from 'rxjs';
+import {Observable, map, switchMap, tap} from 'rxjs';
 @Component({
   selector: 'app-timesheet',
   imports: [MaterialModule, TitleCasePipe, AsyncPipe],
@@ -19,7 +20,6 @@ export class Timesheet implements OnInit {
   $departments: Observable<Department[]> | undefined;
   // This will hold the observable stream for JUST THE CURRENT department
   $department: Observable<Department | undefined> | undefined;
-  // Employees signal for template consumption (no BehaviorSubject, no manual subscribe)
   employees: WritableSignal<Employee[]> = signal<Employee[]>([]);
   employeeNameFC = new FormControl('', this.nameValidator()); // <-- Validator applied
   weekdays: string[] = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']; // <-- New
@@ -33,12 +33,25 @@ export class Timesheet implements OnInit {
   private departmentId: string = this.route.snapshot.params['id'] as string;
 
   ngOnInit(): void {
+    // Get departments stream for template usage
     this.$departments = this.departmentsService.getDepartments();
     const departmentId = this.departmentId;
 
+    // Derive the single department observable for the heading
     this.$department = this.$departments.pipe(
       map(departments => departments.find(dept => dept.id === departmentId))
     );
+
+    // Subscribe to departments first, then switch to employee hours for this department
+    this.departmentsService.getDepartments().pipe(
+      tap(() => {
+        // department is already derived above; no-op here besides ensuring sequence
+      }),
+      switchMap(() => this.employeeService.getEmployeeHoursByDepartment(departmentId)),
+      tap((employees: Employee[]) => {
+        this.employees.set(employees || []);
+      })
+    ).subscribe();
   }
   addEmployee(): void {
     const rawName = (this.employeeNameFC.value || '').toString().trim();
@@ -90,17 +103,20 @@ export class Timesheet implements OnInit {
     return employee.monday + employee.tuesday + employee.wednesday
       + employee.thursday + employee.friday + employee.saturday + employee.sunday;
   }
-  deleteEmployee(index: number): void {
-    const list = this.employees();
-    if (!Array.isArray(list)) {
-      return;
+  async deleteEmployee(index: number): Promise<void> {
+    const employee = this.employees()[index];
+    if (!employee) return;
+
+    // If the employee exists in Firestore, delete it there first
+    if (employee.id) {
+      await this.employeeService.deleteEmployeeHours(employee);
     }
-    if (index < 0 || index >= list.length) {
-      return;
-    }
-    const updated = list.slice();
+
+    // Remove from local signal array and reassign to trigger change detection
+    const updated = this.employees().slice();
     updated.splice(index, 1);
     this.employees.set(updated);
+    this.employeeNameFC.updateValueAndValidity({ emitEvent: false });
   }
 
 
@@ -111,16 +127,19 @@ export class Timesheet implements OnInit {
     }
 
     try {
-      const savePromises = list.map(emp => this.employeeService.saveEmployeeHours(emp));
-      await Promise.all(savePromises);
+      // Map each employee to the correct operation: update if it has an ID, save if new
+      const ops = list.map(emp =>
+        emp.id ? this.employeeService.updateEmployeeHours(emp)
+               : this.employeeService.saveEmployeeHours(emp)
+      );
+      // Wait for ALL saves/updates to complete before navigating
+      await Promise.all(ops);
       // Navigate back to the departments page after successful saves
       await this.router.navigate(['./departments']);
     } catch (err) {
-      console.error('Error saving employee hours', err);
-      // Basic user feedback; in a real app, swap for a snackbar/toast service
-      alert('Failed to save employee hours. Please try again.');
-    } finally {
-      // updating anything here will happen after success or failure like a save
+      console.error('Error saving/updating employee hours', err);
+      alert('Failed to submit employee hours. Please try again.');
     }
   }
 }
+
